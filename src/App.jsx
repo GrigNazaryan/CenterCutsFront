@@ -25,7 +25,7 @@ const COPY = {
     addonLabel: 'Доп. опция',
     mastersTitle: 'Мастера и загрузка',
     mastersSub: 'У каждого барбера своя сетка занятых слотов на сегодня.',
-    bookFor: 'Выбрать мастера',
+    freeSlots: 'свободно',
     galleryTitle: 'Примеры работ',
     galleryFilters: ['Все', 'Fade', 'Борода', 'Классика'],
     bookingTitle: 'Онлайн-запись',
@@ -35,10 +35,14 @@ const COPY = {
     namePh: 'Имя',
     phonePh: '+374 (__) __-__-__',
     submit: 'Подтвердить бронь',
+    submitting: 'Отправляем (сервер может просыпаться)...',
+    errFields: 'Заполни имя и телефон',
+    errApiUrl: 'Не задан VITE_API_URL на Vercel',
+    errNetwork: 'Нет ответа от сервера. Проверь CORS / ALLOWED_ORIGINS и логи Render.',
     doneTitle: 'Бронь зафиксирована',
-    doneSub: 'Заявка готова к отправке в Telegram / FastAPI.',
+    doneSub: 'Заявка отправлена в Telegram через FastAPI.',
     reset: 'Новая запись',
-    apiHint: 'Готов к подключению /api/bookings (FastAPI + Telegram webhook)',
+    apiHint: 'Подключено к /api/bookings (FastAPI + Telegram webhook)',
   },
   hy: {
     badge: 'Երևան • Պուշկինի փ., 38',
@@ -64,7 +68,7 @@ const COPY = {
     addonLabel: 'Հավելում',
     mastersTitle: 'Վարպետներ և գրաֆիկ',
     mastersSub: 'Յուրաքանչյուր վարպետ ունի իր զբաղված ժամերը։',
-    bookFor: 'Ընտրել վարպետին',
+    freeSlots: 'ազատ',
     galleryTitle: 'Աշխատանքների օրինակներ',
     galleryFilters: ['Բոլորը', 'Fade', 'Մորուք', 'Դասական'],
     bookingTitle: 'Առցանց գրանցում',
@@ -74,10 +78,14 @@ const COPY = {
     namePh: 'Անուն',
     phonePh: '+374 (__) __-__-__',
     submit: 'Հաստատել ամրագրումը',
+    submitting: 'Ուղարկվում է...',
+    errFields: 'Լրացրու անունը և հեռախոսահամարը',
+    errApiUrl: 'VITE_API_URL-ը նշված չէ Vercel-ում',
+    errNetwork: 'Կապ չկա սերվերի հետ։ Ստուգիր CORS / ALLOWED_ORIGINS և Render-ի լոգերը։',
     doneTitle: 'Ամրագրումը գրանցված է',
-    doneSub: 'Հայտը պատրաստ է Telegram / FastAPI ուղարկելու համար։',
+    doneSub: 'Հայտը ուղարկվել է Telegram՝ FastAPI-ով։',
     reset: 'Նոր գրանցում',
-    apiHint: 'Պատրաստ է /api/bookings (FastAPI + Telegram webhook) միացմանը',
+    apiHint: 'Միացված է /api/bookings (FastAPI + Telegram webhook)',
   },
 };
 
@@ -139,6 +147,8 @@ export default function App() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [sent, setSent] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const activeMaster = MASTERS.find((m) => m.id === masterId) || MASTERS[0];
   const activeBase = BASE_SERVICES.find((s) => s.id === baseId) || BASE_SERVICES[0];
@@ -156,6 +166,7 @@ export default function App() {
 
   const toggleAddon = (id) => {
     setSent(false);
+    setErrorMsg('');
     setAddons((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
@@ -164,6 +175,7 @@ export default function App() {
     const firstFree = SLOTS.find((s) => !m.booked.includes(s));
     if (firstFree) setSlot(firstFree);
     setSent(false);
+    setErrorMsg('');
   };
 
   const visibleGallery =
@@ -173,7 +185,20 @@ export default function App() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!name.trim() || !phone.trim()) return;
+    setErrorMsg('');
+
+    const cleanName = name.trim();
+    const cleanPhone = phone.trim();
+    if (!cleanName || !cleanPhone) {
+      setErrorMsg(t.errFields);
+      return;
+    }
+
+    const rawApiUrl = import.meta.env.VITE_API_URL;
+    if (!rawApiUrl) {
+      setErrorMsg(t.errApiUrl);
+      return;
+    }
 
     const payload = {
       lang,
@@ -183,26 +208,36 @@ export default function App() {
       addons,
       totalAmd: totals.price,
       durationMin: totals.mins,
-      client: { name: name.trim(), phone: phone.trim() },
+      client: { name: cleanName, phone: cleanPhone },
     };
 
-    // Замени на свой FastAPI endpoint:
-    const apiUrl = import.meta.env.VITE_API_URL;
-    if (!apiUrl) {
-      throw new Error("VITE_API_URL is not configured");
+    setSubmitting(true);
+    try {
+      const endpoint = `${rawApiUrl.trim().replace(/\/+$/, '')}/api/bookings`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}: ${text || 'Ошибка сервера'}`);
+      }
+
+      setSent(true);
+      setName('');
+      setPhone('');
+    } catch (err) {
+      console.error('BOOKING_ERROR', err);
+      if (err instanceof TypeError) {
+        setErrorMsg(t.errNetwork);
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : 'Ошибка отправки');
+      }
+    } finally {
+      setSubmitting(false);
     }
-    
-    const res = await fetch(`${apiUrl}/api/bookings`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    
-    if (!res.ok) {
-      throw new Error("Booking request failed");
-    }
-    console.log('BOOKING_PAYLOAD', payload);
-    setSent(true);
   };
 
   return (
@@ -249,7 +284,6 @@ export default function App() {
       </header>
 
       <main className="relative mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20">
-        {/* Hero */}
         <section className="grid gap-10 lg:grid-cols-[1.25fr_0.75fr] lg:items-center">
           <div>
             <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-amber-400/30 bg-amber-400/10 px-3.5 py-1 text-xs font-medium text-amber-300">
@@ -314,8 +348,7 @@ export default function App() {
           </div>
         </section>
 
-        {/* Конфигуратор + Мастера */}
-        <section id="config" className="mt-24 grid gap-8 lg:grid-cols-[1.15fr_0.85fr]"> 
+        <section id="config" className="mt-24 grid gap-8 lg:grid-cols-[1.15fr_0.85fr]">
           <div className="rounded-3xl border border-white/10 bg-zinc-950/80 p-6 sm:p-8">
             <h2 className="text-2xl font-bold">{t.servicesTitle}</h2>
             <p className="mt-1 text-sm text-zinc-400">{t.servicesSub}</p>
@@ -330,6 +363,7 @@ export default function App() {
                     onClick={() => {
                       setBaseId(s.id);
                       setSent(false);
+                      setErrorMsg('');
                     }}
                     className={`rounded-2xl border p-4 text-left transition cursor-pointer ${
                       active
@@ -392,7 +426,7 @@ export default function App() {
                         <div className="text-xs text-zinc-300/80">{m.role}</div>
                       </div>
                       <span className="rounded-lg bg-black/40 px-2.5 py-1 text-[11px] text-amber-300">
-                        {SLOTS.length - m.booked.length} {t.min ? 'free' : ''}
+                        {SLOTS.length - m.booked.length} {t.freeSlots}
                       </span>
                     </div>
                   </button>
@@ -402,7 +436,6 @@ export default function App() {
           </div>
         </section>
 
-        {/* Галерея */}
         <section id="gallery" className="mt-20">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <h2 className="text-2xl font-bold">{t.galleryTitle}</h2>
@@ -438,7 +471,6 @@ export default function App() {
           </div>
         </section>
 
-        {/* Форма с живыми слотами */}
         <section ref={formRef} className="mt-20 rounded-3xl border border-white/10 bg-zinc-900/60 p-6 sm:p-10">
           <div className="flex flex-wrap items-baseline justify-between gap-4">
             <div>
@@ -455,18 +487,21 @@ export default function App() {
             <div className="mt-8 rounded-2xl border border-emerald-400/30 bg-emerald-400/10 p-6">
               <div className="text-lg font-bold text-emerald-300">{t.doneTitle}</div>
               <p className="mt-1 text-sm text-zinc-200">
-                {activeMaster.name} • {slot} • {name} ({phone})
+                {t.doneSub} — {activeMaster.name} • {slot}
               </p>
               <button
                 type="button"
-                onClick={() => setSent(false)}
+                onClick={() => {
+                  setSent(false);
+                  setErrorMsg('');
+                }}
                 className="mt-4 text-xs font-semibold uppercase tracking-wider text-amber-300 underline cursor-pointer"
               >
                 {t.reset}
               </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="mt-7 space-y-6">
+            <form onSubmit={handleSubmit} noValidate className="mt-7 space-y-6">
               <div className="flex flex-wrap gap-2">
                 {SLOTS.map((s) => {
                   const busy = activeMaster.booked.includes(s);
@@ -510,11 +545,18 @@ export default function App() {
                 />
               </div>
 
+              {errorMsg && (
+                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+                  {errorMsg}
+                </div>
+              )}
+
               <button
                 type="submit"
-                className="w-full rounded-xl bg-amber-400 py-4 text-sm font-black text-black transition hover:bg-amber-300 cursor-pointer"
+                disabled={submitting}
+                className="w-full rounded-xl bg-amber-400 py-4 text-sm font-black text-black transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
               >
-                {t.submit}
+                {submitting ? t.submitting : t.submit}
               </button>
             </form>
           )}
